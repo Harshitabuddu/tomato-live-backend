@@ -1,0 +1,28 @@
+{
+  "name": "tomato-live-backend",
+  "version": "1.0.0",
+  "description": "Tomato Live: Real-time order dispatch, rider tracking, payment webhooks, and grounded AI support backend",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "simulate": "node scripts/simulate.js",
+    "simulate:eval": "node scripts/simulate.js --orders=300 --riders=100 --window-seconds=120"
+  },
+  "keywords": [
+    "dispatch",
+    "food-delivery",
+    "sse",
+    "geohash",
+    "openapi",
+    "sqlite",
+    "webhooks",
+    "ai-support"
+  ],
+  "license": "MIT"
+}
