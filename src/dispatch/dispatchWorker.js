@@ -20,6 +20,8 @@ export class DispatchWorker {
     this.realtimeHub = realtimeHub;
 
     this.pollTimer = null;
+    this.pendingImmediate = null;
+    this.stopped = true;
     this.draining = false;
     this.drainRequested = false;
 
@@ -137,6 +139,7 @@ export class DispatchWorker {
   }
 
   start() {
+    this.stopped = false;
     this.queue.on('job', this._onJob);
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
@@ -148,47 +151,60 @@ export class DispatchWorker {
   }
 
   stop() {
+    this.stopped = true;
+    this.drainRequested = false;
     this.queue.off('job', this._onJob);
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.pendingImmediate) {
+      clearImmediate(this.pendingImmediate);
+      this.pendingImmediate = null;
+    }
   }
 
   kick() {
+    if (this.stopped) return;
     if (this.draining) {
       this.drainRequested = true;
       return;
     }
-    setImmediate(() => this._drain());
+    if (this.pendingImmediate) return;
+    this.pendingImmediate = setImmediate(() => {
+      this.pendingImmediate = null;
+      this._drain();
+    });
   }
 
   _drain() {
-    if (this.draining) return;
+    if (this.stopped || this.draining) return;
     this.draining = true;
     try {
       let loops = 0;
-      while (loops < 25) {
+      while (!this.stopped && loops < 25) {
         loops += 1;
         this.drainRequested = false;
         const jobs = this.queue.claimDueBatch(this.config.dispatchConcurrency || 16);
         if (jobs.length === 0) break;
 
         for (const job of jobs) {
+          if (this.stopped) break;
           try {
             this._processJob(job);
             this.queue.markDone(job.id);
             this.metrics.jobsProcessed += 1;
           } catch (err) {
+            if (this.stopped) break;
             this.metrics.jobsFailed += 1;
             this.queue.markFailed(job, err?.message || String(err));
           }
         }
-        if (!this.drainRequested && jobs.length < (this.config.dispatchConcurrency || 16)) break;
+        if (this.stopped || (!this.drainRequested && jobs.length < (this.config.dispatchConcurrency || 16))) break;
       }
     } finally {
       this.draining = false;
-      if (this.drainRequested) this.kick();
+      if (!this.stopped && this.drainRequested) this.kick();
     }
   }
 
