@@ -124,6 +124,80 @@ test('G1: offer timeout rejects late accept and redispatches to next nearest rid
 });
 
 test('G1: decline immediately moves offer to next rider', async () => {
+  test('G1: dispatch resets exclusion cycle after every rider times out', async () => {
+  const { app, baseUrl } = await startTestServer({
+    offerTimeoutSeconds: 1,
+    dispatchPollIntervalMs: 40,
+    dispatchRetryDelayMs: 200
+  });
+
+  try {
+    const actors = (
+      await api(baseUrl, '/api/eval/actors', {
+        method: 'POST',
+        body: {
+          riders: 2,
+          restaurants: 1,
+          customers: 1,
+          near: { lat: 12.9716, lng: 77.5946 },
+          rider_capacity: 1
+        }
+      })
+    ).json;
+
+    const [r1, r2] = actors.riders;
+
+    const order = await createPaidReadyOrder(
+      baseUrl,
+      actors.customers[0],
+      actors.restaurants[0],
+      'reset-cycle-1'
+    );
+
+    const getOffers = async (rider) =>
+      (await api(baseUrl, `/api/riders/${rider.id}/offers`, {
+        token: rider.token
+      })).json.offers;
+
+    const waitForOffer = async (rider, previousOfferId = null) => {
+      const deadline = Date.now() + 6000;
+
+      while (Date.now() < deadline) {
+        const offers = await getOffers(rider);
+        const offer = offers.find(
+          (item) =>
+            item.order_id === order.id &&
+            item.offer_id !== previousOfferId
+        );
+
+        if (offer) return offer;
+
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      throw new Error(`Timed out waiting for a new offer for rider ${rider.id}`);
+    };
+
+    // First rider receives the initial offer.
+    const firstOffer = await waitForOffer(r1);
+    assert.equal(firstOffer.order_id, order.id);
+
+    // First rider times out; second rider should receive the next offer.
+    const secondOffer = await waitForOffer(r2);
+    assert.equal(secondOffer.order_id, order.id);
+
+    // Second rider also times out.
+    // Dispatch should reset the exclusion cycle and offer to rider 1 again.
+    const repeatedOffer = await waitForOffer(r1, firstOffer.offer_id);
+
+    assert.equal(repeatedOffer.order_id, order.id);
+    assert.notEqual(repeatedOffer.offer_id, firstOffer.offer_id);
+
+    assert.equal(app.dispatchWorker.getInvariantAudit().healthy, true);
+  } finally {
+    await app.stop();
+  }
+});
   const { app, baseUrl } = await startTestServer({ offerTimeoutSeconds: 30, dispatchPollIntervalMs: 40 });
   try {
     const actors = (

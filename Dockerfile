@@ -13,8 +13,7 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0 \
     DB_PATH=/app/data/tomato-live.db \
-    ENABLE_EVAL_HOOKS=true \
-    PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test
+    ENABLE_EVAL_HOOKS=true
 
 EXPOSE 3000
 

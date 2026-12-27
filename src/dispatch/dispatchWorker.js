@@ -236,12 +236,19 @@ export class DispatchWorker {
       this.metrics.offersExpired += 1;
     }
 
-    // Build exclusion set (riders who already declined/timed out on this order)
-    const attemptedRows = this.stmtGetAttemptedRiders.all(order.id);
-    const excluded = new Set(attemptedRows.map((r) => r.rider_id));
-    if (Array.isArray(job.payload?.exclude_rider_ids)) {
-      for (const id of job.payload.exclude_rider_ids) excluded.add(id);
-    }
+    // Build exclusion set for the current dispatch cycle.
+// Once a cycle resets, previously timed-out riders become eligible again.
+const attemptedRows = this.stmtGetAttemptedRiders.all(order.id);
+
+const excluded = job.payload?.reset_cycle
+  ? new Set()
+  : new Set(attemptedRows.map((r) => r.rider_id));
+
+if (Array.isArray(job.payload?.exclude_rider_ids)) {
+  for (const id of job.payload.exclude_rider_ids) {
+    excluded.add(id);
+  }
+}
 
     // Pending offer counts per rider so we reserve capacity during the offer window
     // and avoid head-of-line blocking on the single nearest rider.

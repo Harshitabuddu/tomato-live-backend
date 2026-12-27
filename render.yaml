@@ -4,6 +4,12 @@ services:
     runtime: docker
     plan: starter
     healthCheckPath: /health
+
+    disk:
+      name: tomato-live-data
+      mountPath: /app/data
+      sizeGB: 1
+
     envVars:
       - key: NODE_ENV
         value: production
