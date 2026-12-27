@@ -735,16 +735,21 @@ export function createApp({
         }, rateHeaders);
       }
 
-      // --- Rider location ping: POST /api/riders/:id/location ---
+            // --- Rider location ping: POST /api/riders/:id/location ---
       match = pathname.match(/^\/api\/riders\/([^/]+)\/location$/);
+
       if (method === 'POST' && match) {
         const actor = requireAuth(req, config.jwtSecret, url.searchParams);
         const riderId = decodeURIComponent(match[1]);
+
         if (actor.role !== 'admin' && !(actor.role === 'rider' && actor.id === riderId)) {
           throw new AppError(403, 'FORBIDDEN', 'Only the rider or an admin can update rider location');
         }
+
         const rider = stmtGetRider.get(riderId);
-        if (!rider) throw new AppError(404, 'RIDER_NOT_FOUND', `Rider '${riderId}' not found`);
+        if (!rider) {
+          throw new AppError(404, 'RIDER_NOT_FOUND', `Rider '${riderId}' not found`);
+        }
 
         const body = await readJsonBody(req);
         const lat = assertNumber(body.lat, 'lat', { min: -90, max: 90 });
@@ -754,15 +759,23 @@ export function createApp({
         const timestamp = assertNumber(body.timestamp, 'timestamp', { min: 0, optional: true });
 
         const now = Date.now();
+
         const ingestResult = locationStore.updateLocation(
           riderId,
-          { lat, lng, heading: heading ?? null, speed_mps: speedMps ?? null, timestamp: timestamp ?? null },
+          {
+            lat,
+            lng,
+            heading: heading ?? null,
+            speed_mps: speedMps ?? null,
+            timestamp: timestamp ?? null
+          },
           now
         );
 
-        // Broadcast live location & recomputed ETA to all active orders assigned to this rider
+        // Broadcast location and recompute ETA on EVERY accepted GPS update.
         if (ingestResult.accepted) {
           const activeOrders = stmtGetActiveOrdersForRider.all(riderId);
+
           for (const order of activeOrders) {
             const etaSeconds = estimateOrderEtaSeconds({
               status: order.status,
@@ -771,7 +784,9 @@ export function createApp({
               dropoff: { lat: order.dropoff_lat, lng: order.dropoff_lng },
               surgeMultiplier: order.surge_multiplier || 1.0
             });
+
             stmtUpdateOrderEta.run(etaSeconds, now, order.id);
+
             realtimeHub.publishOrderEvent(order.id, 'rider.location', {
               order_id: order.id,
               rider_id: riderId,
@@ -783,6 +798,30 @@ export function createApp({
               },
               eta_seconds: etaSeconds,
               eta_minutes: Math.ceil(etaSeconds / 60)
+            });
+          }
+        }
+
+        // Retry unassigned READY orders when a rider comes online.
+        if (ingestResult.accepted && ingestResult.becameOnline) {
+          const readyOrders = db.prepare(`
+            SELECT id
+            FROM orders
+            WHERE status = 'READY'
+              AND rider_id IS NULL
+            ORDER BY ready_at ASC
+            LIMIT 500
+          `).all();
+
+          for (const order of readyOrders) {
+            dispatchQueue.enqueue({
+              jobType: 'REDISPATCH_ORDER',
+              orderId: order.id,
+              payload: {
+                triggered_by: 'rider_online',
+                rider_id: riderId
+              },
+              runAt: Date.now()
             });
           }
         }

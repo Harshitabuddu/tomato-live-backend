@@ -142,8 +142,15 @@ export class LocationStore {
       return { accepted: false, stale: true, location: existing };
     }
 
-    const geohash = encodeGeohash(lat, lng, this.precision);
-    const isOnline = now - pingTs <= this.offlineMs;
+    const wasOnline = Boolean(
+  existing &&
+  existing.isOnline &&
+  now - existing.lastSeenAt <= this.offlineMs
+);
+
+const geohash = encodeGeohash(lat, lng, this.precision);
+const isOnline = now - pingTs <= this.offlineMs;
+const becameOnline = isOnline && !wasOnline;
 
     if (existing && existing.geohash !== geohash) {
       this._removeFromCell(existing.geohash, riderId);
@@ -172,7 +179,12 @@ export class LocationStore {
     this.dirty.set(riderId, entry);
     this.metrics.pingsIngested += 1;
 
-    return { accepted: true, stale: false, location: entry };
+    return {
+  accepted: true,
+  stale: false,
+  becameOnline,
+  location: entry
+};
   }
 
   getLocation(riderId, now = Date.now()) {
